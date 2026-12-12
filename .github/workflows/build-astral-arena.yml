@@ -1,0 +1,90 @@
+name: Build Astral Chess Arena APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Extract source ZIP
+        run: |
+          unzip -tq Astral-Chess-Arena-source.zip
+          unzip -oq Astral-Chess-Arena-source.zip
+          test -f AstralArena/settings.gradle
+          test -f AstralArena/app/build.gradle
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Check Android SDK
+        id: sdk
+        run: |
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ -f "$sdk/platforms/android-35/android.jar" ] && [ -x "$sdk/build-tools/34.0.0/aapt2" ] && [ -x "$sdk/build-tools/35.0.0/apksigner" ]; then
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'ready=false' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Android SDK if needed
+        if: steps.sdk.outputs.ready != 'true'
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;34.0.0 build-tools;35.0.0'
+          accept-android-sdk-licenses: true
+
+      - name: Configure Android SDK
+        run: |
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          test -f "$sdk/platforms/android-35/android.jar"
+          test -x "$sdk/build-tools/34.0.0/aapt2"
+          test -x "$sdk/build-tools/35.0.0/apksigner"
+          printf 'sdk.dir=%s\n' "$sdk" > AstralArena/local.properties
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.9'
+
+      - name: Test rules and bundle game
+        working-directory: AstralArena
+        run: |
+          node --check engine.js
+          node --check app.js
+          node tests/engine.test.js
+          node bundle.js
+          java tests/ParseJava.java app/src/main/java/com/astralarena/chess/MainActivity.java
+          test -s app/src/main/assets/index.html
+
+      - name: Build APK
+        working-directory: AstralArena
+        run: gradle :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Verify APK
+        working-directory: AstralArena
+        run: |
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          test -s "$apk"
+          unzip -tq "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+          unzip -l "$apk" | grep 'assets/index.html'
+          cp "$apk" ../Astral-Chess-Arena.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: Astral-Chess-Arena-APK
+          path: Astral-Chess-Arena.apk
+          if-no-files-found: error
+          retention-days: 14
+          
