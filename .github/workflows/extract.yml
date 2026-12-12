@@ -8,52 +8,101 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
 
     defaults:
       run:
+        shell: bash
         working-directory: ChessAssist
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: Extract ZIP
+      - name: Extract and check ZIP
         working-directory: .
-        run: unzip -o ChessAssist-AI-source.zip
+        run: |
+          unzip -tq ChessAssist-AI-source.zip
+          unzip -oq ChessAssist-AI-source.zip
+          test -f ChessAssist/settings.gradle
+          test -f ChessAssist/app/build.gradle
+          test -f ChessAssist/package.json
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
+          package-manager-cache: false
 
-      - uses: gradle/actions/setup-gradle@v4
+      - name: Check installed Android SDK
+        id: sdk
+        run: |
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ -f "$sdk/platforms/android-35/android.jar" ] && \
+             [ -x "$sdk/build-tools/34.0.0/aapt2" ] && \
+             [ -x "$sdk/build-tools/35.0.0/apksigner" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Android SDK if missing
+        if: steps.sdk.outputs.ready != 'true'
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;34.0.0 build-tools;35.0.0'
+          accept-android-sdk-licenses: true
+
+      - name: Configure Android SDK
+        run: |
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          test -f "$sdk/platforms/android-35/android.jar"
+          test -x "$sdk/build-tools/34.0.0/aapt2"
+          test -x "$sdk/build-tools/35.0.0/apksigner"
+          printf 'sdk.dir=%s\n' "$sdk" > local.properties
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+
+      - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '8.9'
 
-      - name: Install dependencies
+      - name: Install and bundle dependencies
         run: |
-          npm install
+          npm install --no-audit --no-fund --fetch-retries=4
           npm run bundle
           cp node_modules/chess.js/LICENSE app/src/main/assets/chessjs-license.txt
+          test -s app/src/main/assets/game.js
 
       - name: Download Stockfish
         run: |
+          base="https://github.com/nmrugg/stockfish.js/releases/download/v19.0.2"
+          assets="app/src/main/assets"
           for ext in js wasm; do
-            curl -fL --retry 3 "https://github.com/nmrugg/stockfish.js/releases/download/v19.0.2/stockfish-19-lite-single.$ext" -o "app/src/main/assets/stockfish-19-lite-single.$ext"
+            file="stockfish-19-lite-single.$ext"
+            curl -fL --retry 5 --retry-all-errors --connect-timeout 30 "$base/$file" -o "$assets/$file"
+            test -s "$assets/$file"
           done
-          curl -fL https://www.gnu.org/licenses/gpl-3.0.txt -o app/src/main/assets/stockfish-license.txt
-
-      - name: Install Android SDK
-        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          curl -fL --retry 5 https://www.gnu.org/licenses/gpl-3.0.txt -o "$assets/stockfish-license.txt"
 
       - name: Build APK
-        run: gradle assembleDebug
+        run: gradle assembleDebug --no-daemon --stacktrace
 
-      - uses: actions/upload-artifact@v4
+      - name: Verify APK
+        run: |
+          apk="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$apk"
+          unzip -tq "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v7
         with:
           name: ChessAssist-APK
           path: ChessAssist/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
