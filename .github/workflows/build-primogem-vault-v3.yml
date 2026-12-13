@@ -1,0 +1,112 @@
+name: Build Primogem Vault V3 APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'Primogem-Vault-V3-source.zip'
+      - '.github/workflows/build-primogem-vault-v3.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: primogem-vault-v3-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Android APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract and validate project
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s Primogem-Vault-V3-source.zip
+          unzip -tq Primogem-Vault-V3-source.zip
+          rm -rf project
+          mkdir -p project
+          unzip -oq Primogem-Vault-V3-source.zip -d project
+          test -f project/settings.gradle
+          test -f project/build.gradle
+          test -f project/app/build.gradle
+          test -s project/app/src/main/AndroidManifest.xml
+          test -s project/app/src/main/assets/index.html
+          test -s project/app/src/main/assets/fantasy-landscape.webp
+          test -s project/app/src/main/assets/character-art.webp
+          test -s project/app/src/main/assets/celestial-wallpaper.webp
+          test -s project/app/src/main/java/com/primogemvault/app/MainActivity.java
+          test -s project/app/src/main/res/mipmap-mdpi/ic_launcher.png
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK and accept licenses
+        uses: android-actions/setup-android@v4
+        with:
+          accept-android-sdk-licenses: true
+          log-accepted-android-sdk-licenses: false
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+
+      - name: Verify Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${ANDROID_HOME:-}"
+          test -f "$ANDROID_HOME/platforms/android-35/android.jar"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/aapt"
+
+      - name: Validate application JavaScript
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          html = Path('project/app/src/main/assets/index.html').read_text(encoding='utf-8')
+          start = html.rfind('<script>')
+          end = html.rfind('</script>')
+          if start < 0 or end <= start:
+              raise SystemExit('Application script block not found')
+          Path('/tmp/primogem-vault-v3.js').write_text(html[start + 8:end], encoding='utf-8')
+          PY
+          node --check /tmp/primogem-vault-v3.js
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build debug APK
+        working-directory: project
+        shell: bash
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Verify APK
+        working-directory: project
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK='app/build/outputs/apk/debug/app-debug.apk'
+          test -s "$APK"
+          unzip -tq "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -q "package: name='com.primogemvault.app'"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Primogem-Vault-V3-APK
+          path: project/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+          
