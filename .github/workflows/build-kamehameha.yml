@@ -1,0 +1,80 @@
+name: Build Kamehameha Charging APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract Android project
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s Kamehameha-Charging-source.zip
+          unzip -tq Kamehameha-Charging-source.zip
+          unzip -oq Kamehameha-Charging-source.zip
+          test -f KamehamehaCharging/settings.gradle
+          test -f KamehamehaCharging/app/build.gradle
+          test -f KamehamehaCharging/app/src/main/AndroidManifest.xml
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+          accept-android-sdk-licenses: true
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.9'
+
+      - name: Validate project files
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          ET.parse('KamehamehaCharging/app/src/main/AndroidManifest.xml')
+          ET.parse('KamehamehaCharging/app/src/main/res/values/styles.xml')
+          ET.parse('KamehamehaCharging/app/src/main/res/values/strings.xml')
+          ET.parse('KamehamehaCharging/app/src/main/res/drawable/ic_app.xml')
+          print('XML validation passed')
+          PY
+          test -s KamehamehaCharging/app/src/main/res/drawable-nodpi/charging_art.jpg
+
+      - name: Build debug APK
+        working-directory: KamehamehaCharging
+        run: gradle --no-daemon --stacktrace assembleDebug
+
+      - name: Verify APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK='KamehamehaCharging/app/build/outputs/apk/debug/app-debug.apk'
+          test -s "$APK"
+          unzip -tq "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$APK"
+          echo "APK verified: $APK"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Kamehameha-Charging-APK
+          path: KamehamehaCharging/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
