@@ -1,0 +1,63 @@
+name: Build MathScan Calculator APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "main" ]
+    paths:
+      - "app/**"
+      - "*.gradle"
+      - "gradle.properties"
+      - ".github/workflows/**"
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          accept-android-sdk-licenses: true
+      - name: Accept licenses and install SDK packages
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+      - name: Extract source ZIP if uploaded as one file
+        run: |
+          if [ ! -f app/build.gradle ]; then
+            ARCHIVE="$(find . -maxdepth 1 -type f -name 'MathScan-Calculator-Source.zip' -print -quit)"
+            test -n "$ARCHIVE"
+            mkdir -p .source-extract
+            unzip -q "$ARCHIVE" -d .source-extract
+            PROJECT_DIR="$(find .source-extract -mindepth 1 -maxdepth 1 -type d -name 'MathScan-Calculator' -print -quit)"
+            test -n "$PROJECT_DIR"
+            cp -a "$PROJECT_DIR"/. .
+            rm -rf .source-extract "$ARCHIVE"
+          fi
+      - name: Verify project files
+        run: |
+          test -f app/src/main/assets/index.html
+          test -f app/src/main/java/com/mathscan/calculator/MainActivity.kt
+      - name: Build debug APK
+        run: gradle --no-daemon clean assembleDebug
+      - name: Verify APK output
+        run: test -s app/build/outputs/apk/debug/app-debug.apk
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MathScan-Calculator-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+          
