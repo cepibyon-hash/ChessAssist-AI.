@@ -50,6 +50,18 @@ jobs:
           test -f app/src/main/assets/app.js
           node --check app/src/main/assets/app.js
 
+      - name: Patch unsupported battery cycle count API
+        run: |
+          FILE='package-src/android/app/src/main/java/com/batterylab/gt10pro/BatteryMonitor.java'
+          test -s "$FILE"
+          grep -q 'int cycles = -1;' "$FILE"
+          sed -i '/BATTERY_PROPERTY_CYCLE_COUNT/d' "$FILE"
+          if grep -q 'BATTERY_PROPERTY_CYCLE_COUNT' "$FILE"; then
+            echo 'Unsupported cycle-count API reference remains.'
+            exit 1
+          fi
+          echo 'Cycle count will be reported as unavailable when the platform does not expose it.'
+
       - name: Build debug APK
         working-directory: package-src/android
         run: gradle assembleDebug --no-daemon --stacktrace
@@ -69,4 +81,3 @@ jobs:
           path: package-src/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
-          
