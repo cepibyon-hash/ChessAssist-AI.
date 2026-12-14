@@ -1,0 +1,72 @@
+name: Build Battery Lab GT 10 Pro APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract Battery Lab package
+        run: |
+          test -s BATTERY-LAB-GT10PRO-Package.zip
+          mkdir -p package-src
+          unzip -oq BATTERY-LAB-GT10PRO-Package.zip -d package-src
+          test -f package-src/android/settings.gradle
+          test -f package-src/android/app/build.gradle
+          test -f package-src/android/app/src/main/AndroidManifest.xml
+          test -f package-src/android/app/src/main/assets/index.html
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK and accept licenses
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+          accept-android-sdk-licenses: true
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Validate Android source
+        working-directory: package-src/android
+        run: |
+          test -f app/src/main/java/com/batterylab/gt10pro/MainActivity.java
+          test -f app/src/main/java/com/batterylab/gt10pro/BatteryMonitor.java
+          test -f app/src/main/java/com/batterylab/gt10pro/FloatingMonitorService.java
+          test -f app/src/main/assets/app.js
+          node --check app/src/main/assets/app.js
+
+      - name: Build debug APK
+        working-directory: package-src/android
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Verify APK
+        working-directory: package-src/android
+        run: |
+          APK='app/build/outputs/apk/debug/app-debug.apk'
+          test -s "$APK"
+          unzip -tq "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$APK"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BATTERY-LAB-GT10PRO-APK
+          path: package-src/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+          
