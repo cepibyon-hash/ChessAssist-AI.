@@ -15,10 +15,25 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Extract Android Studio project
+        shell: bash
         run: |
-          test -s ASTRAL-CHESS-ARENA-V1-Source.zip
-          mkdir -p project-src
-          unzip -oq ASTRAL-CHESS-ARENA-V1-Source.zip -d project-src
+          set -euo pipefail
+          mkdir -p project-src package-src
+
+          if [ -s "ASTRAL-CHESS-ARENA-V1-Source.zip" ]; then
+            echo "Found standalone source ZIP"
+            unzip -oq "ASTRAL-CHESS-ARENA-V1-Source.zip" -d project-src
+          elif [ -s "ASTRAL-CHESS-ARENA-V1-Package.zip" ]; then
+            echo "Found combined package ZIP; extracting nested source ZIP"
+            unzip -oq "ASTRAL-CHESS-ARENA-V1-Package.zip" -d package-src
+            test -s "package-src/ASTRAL-CHESS-ARENA-V1-Source.zip"
+            unzip -oq "package-src/ASTRAL-CHESS-ARENA-V1-Source.zip" -d project-src
+          else
+            echo "ERROR: Upload ASTRAL-CHESS-ARENA-V1-Package.zip or ASTRAL-CHESS-ARENA-V1-Source.zip to the repository root."
+            ls -la
+            exit 1
+          fi
+
           test -f project-src/AstralChessArena/settings.gradle.kts
           test -f project-src/AstralChessArena/app/build.gradle.kts
           test -f project-src/AstralChessArena/app/src/main/AndroidManifest.xml
@@ -51,6 +66,7 @@ jobs:
       - name: Verify APK
         working-directory: project-src/AstralChessArena
         run: |
+          set -euo pipefail
           APK='app/build/outputs/apk/debug/app-debug.apk'
           test -s "$APK"
           unzip -tq "$APK"
@@ -63,4 +79,3 @@ jobs:
           path: project-src/AstralChessArena/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
-          
